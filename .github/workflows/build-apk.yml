@@ -1,0 +1,356 @@
+name: Build APK
+
+on:
+  workflow_dispatch:
+  push:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Generate project files
+        run: |
+          set -e
+          mkdir -p proj
+          cd proj
+          mkdir -p app/src/main/java/com/example/plateocr
+          mkdir -p app/src/main/res/layout
+          mkdir -p app/src/main/res/xml
+          cat > settings.gradle.kts <<'__EOF__'
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          rootProject.name = "PlateOCR"
+          include(":app")
+          __EOF__
+          cat > build.gradle.kts <<'__EOF__'
+          plugins {
+              id("com.android.application") version "8.5.2" apply false
+              id("org.jetbrains.kotlin.android") version "1.9.24" apply false
+          }
+          __EOF__
+          cat > gradle.properties <<'__EOF__'
+          org.gradle.jvmargs=-Xmx3g -Dfile.encoding=UTF-8
+          android.useAndroidX=true
+          android.nonTransitiveRClass=true
+          kotlin.code.style=official
+          __EOF__
+          cat > app/build.gradle.kts <<'__EOF__'
+          plugins {
+              id("com.android.application")
+              id("org.jetbrains.kotlin.android")
+          }
+          
+          android {
+              namespace = "com.example.plateocr"
+              compileSdk = 34
+          
+              defaultConfig {
+                  applicationId = "com.example.plateocr"
+                  minSdk = 24
+                  targetSdk = 34
+                  versionCode = 1
+                  versionName = "1.0"
+              }
+          
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+              kotlinOptions {
+                  jvmTarget = "17"
+              }
+          }
+          
+          dependencies {
+              implementation("androidx.core:core-ktx:1.13.1")
+              implementation("androidx.appcompat:appcompat:1.7.0")
+              // 한국어 OCR 모델이 앱에 포함된 번들형 (오프라인 동작)
+              implementation("com.google.mlkit:text-recognition-korean:16.0.0")
+          }
+          __EOF__
+          cat > app/src/main/AndroidManifest.xml <<'__EOF__'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+          
+              <!-- INTERNET 권한 없음: 앱이 직접 서버로 데이터를 보낼 수 없음 -->
+          
+              <application
+                  android:allowBackup="false"
+                  android:label="차량번호 OCR"
+                  android:theme="@style/Theme.AppCompat.Light.DarkActionBar">
+          
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+          
+                  <provider
+                      android:name="androidx.core.content.FileProvider"
+                      android:authorities="${applicationId}.fileprovider"
+                      android:exported="false"
+                      android:grantUriPermissions="true">
+                      <meta-data
+                          android:name="android.support.FILE_PROVIDER_PATHS"
+                          android:resource="@xml/file_paths" />
+                  </provider>
+              </application>
+          </manifest>
+          __EOF__
+          cat > app/src/main/res/xml/file_paths.xml <<'__EOF__'
+          <?xml version="1.0" encoding="utf-8"?>
+          <paths>
+              <cache-path name="photos" path="photos/" />
+          </paths>
+          __EOF__
+          cat > app/src/main/res/layout/activity_main.xml <<'__EOF__'
+          <?xml version="1.0" encoding="utf-8"?>
+          <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+              android:layout_width="match_parent"
+              android:layout_height="match_parent"
+              android:fillViewport="true">
+          
+              <LinearLayout
+                  android:layout_width="match_parent"
+                  android:layout_height="wrap_content"
+                  android:orientation="vertical"
+                  android:padding="16dp">
+          
+                  <ImageView
+                      android:id="@+id/preview"
+                      android:layout_width="match_parent"
+                      android:layout_height="220dp"
+                      android:background="#EEEEEE"
+                      android:contentDescription="촬영 미리보기"
+                      android:scaleType="fitCenter" />
+          
+                  <Button
+                      android:id="@+id/btnCapture"
+                      android:layout_width="match_parent"
+                      android:layout_height="wrap_content"
+                      android:layout_marginTop="12dp"
+                      android:text="번호판 촬영" />
+          
+                  <TextView
+                      android:id="@+id/status"
+                      android:layout_width="match_parent"
+                      android:layout_height="wrap_content"
+                      android:layout_marginTop="12dp"
+                      android:text="촬영하면 번호가 자동으로 입력됩니다." />
+          
+                  <EditText
+                      android:id="@+id/etPlate"
+                      android:layout_width="match_parent"
+                      android:layout_height="wrap_content"
+                      android:hint="차량번호 (직접 수정 가능)"
+                      android:importantForAutofill="no"
+                      android:inputType="text"
+                      android:textSize="28sp" />
+          
+                  <Button
+                      android:id="@+id/btnCopy"
+                      android:layout_width="match_parent"
+                      android:layout_height="wrap_content"
+                      android:layout_marginTop="8dp"
+                      android:text="번호 복사" />
+          
+                  <Button
+                      android:id="@+id/btnSite"
+                      android:layout_width="match_parent"
+                      android:layout_height="wrap_content"
+                      android:text="저공해차 조회 사이트 열기" />
+          
+                  <TextView
+                      android:layout_width="match_parent"
+                      android:layout_height="wrap_content"
+                      android:layout_marginTop="16dp"
+                      android:text="기록 저장 및 서버 전송 없음 · 오프라인 인식"
+                      android:textColor="#777777"
+                      android:textSize="12sp" />
+              </LinearLayout>
+          </ScrollView>
+          __EOF__
+          cat > app/src/main/java/com/example/plateocr/MainActivity.kt <<'__EOF__'
+          package com.example.plateocr
+          
+          import android.content.ActivityNotFoundException
+          import android.content.ClipData
+          import android.content.ClipboardManager
+          import android.content.Intent
+          import android.graphics.BitmapFactory
+          import android.net.Uri
+          import android.os.Bundle
+          import android.widget.Button
+          import android.widget.EditText
+          import android.widget.ImageView
+          import android.widget.TextView
+          import android.widget.Toast
+          import androidx.activity.result.contract.ActivityResultContracts
+          import androidx.appcompat.app.AppCompatActivity
+          import androidx.core.content.FileProvider
+          import com.google.mlkit.vision.common.InputImage
+          import com.google.mlkit.vision.text.TextRecognition
+          import com.google.mlkit.vision.text.korean.KoreanTextRecognizerOptions
+          import java.io.File
+          
+          class MainActivity : AppCompatActivity() {
+          
+              // 조회 사이트 주소 (바꾸려면 이 줄만 수정)
+              private val siteUrl = "https://ev.or.kr/nportal/buySupprt/initMycarNonpolluCheckAction.do"
+          
+              private val recognizer by lazy {
+                  TextRecognition.getClient(KoreanTextRecognizerOptions.Builder().build())
+              }
+          
+              private lateinit var preview: ImageView
+              private lateinit var status: TextView
+              private lateinit var etPlate: EditText
+              private var photoFile: File? = null
+              private var photoUri: Uri? = null
+          
+              // 번호판 패턴: 숫자 2~3자리 + 한글 1자 + 숫자 4자리
+              private val plateRegex = Regex("\\d{2,3}[가-힣]\\d{4}")
+          
+              private val takePicture =
+                  registerForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+                      if (ok) {
+                          recognize()
+                      } else {
+                          status.text = "촬영이 취소되었습니다."
+                      }
+                  }
+          
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  setContentView(R.layout.activity_main)
+          
+                  preview = findViewById(R.id.preview)
+                  status = findViewById(R.id.status)
+                  etPlate = findViewById(R.id.etPlate)
+          
+                  findViewById<Button>(R.id.btnCapture).setOnClickListener { capture() }
+          
+                  findViewById<Button>(R.id.btnCopy).setOnClickListener {
+                      val text = etPlate.text.toString().trim()
+                      if (text.isEmpty()) {
+                          Toast.makeText(this, "복사할 번호가 없습니다.", Toast.LENGTH_SHORT).show()
+                      } else {
+                          val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+                          cm.setPrimaryClip(ClipData.newPlainText("plate", text))
+                          Toast.makeText(this, "복사됨: $text", Toast.LENGTH_SHORT).show()
+                      }
+                  }
+          
+                  findViewById<Button>(R.id.btnSite).setOnClickListener {
+                      try {
+                          startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(siteUrl)))
+                      } catch (e: ActivityNotFoundException) {
+                          Toast.makeText(this, "브라우저를 찾을 수 없습니다.", Toast.LENGTH_SHORT).show()
+                      }
+                  }
+              }
+          
+              private fun capture() {
+                  try {
+                      val dir = File(cacheDir, "photos")
+                      dir.mkdirs()
+                      val file = File(dir, "plate.jpg")
+                      if (!file.exists()) file.createNewFile()
+                      photoFile = file
+                      val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
+                      photoUri = uri
+                      takePicture.launch(uri)
+                  } catch (e: Exception) {
+                      status.text = "카메라를 열 수 없습니다: ${e.message}"
+                  }
+              }
+          
+              private fun recognize() {
+                  val file = photoFile ?: return
+                  val uri = photoUri ?: return
+                  status.text = "인식 중..."
+          
+                  try {
+                      val opts = BitmapFactory.Options().apply { inSampleSize = 4 }
+                      preview.setImageBitmap(BitmapFactory.decodeFile(file.absolutePath, opts))
+          
+                      val image = InputImage.fromFilePath(this, uri)
+                      recognizer.process(image)
+                          .addOnSuccessListener { result ->
+                              val plate = extractPlate(result.text)
+                              if (plate != null) {
+                                  etPlate.setText(plate)
+                                  status.text = "인식 완료. 틀리면 직접 수정하세요."
+                              } else {
+                                  etPlate.setText("")
+                                  status.text = "번호를 찾지 못했습니다. 다시 촬영하거나 직접 입력하세요.\n" +
+                                      "(인식 원문: ${result.text.replace("\n", " ")})"
+                              }
+                              file.delete() // 사진은 저장하지 않음
+                          }
+                          .addOnFailureListener { e ->
+                              status.text = "인식 실패: ${e.message}"
+                              file.delete()
+                          }
+                  } catch (e: Exception) {
+                      status.text = "이미지를 처리할 수 없습니다: ${e.message}"
+                      file.delete()
+                  }
+              }
+          
+              private fun extractPlate(raw: String): String? {
+                  val cleaned = raw
+                      .replace("\\s".toRegex(), "")
+                      .replace('O', '0').replace('o', '0').replace('D', '0')
+                      .replace('I', '1').replace('l', '1').replace('|', '1')
+                      .replace('B', '8').replace('S', '5')
+                  return plateRegex.find(cleaned)?.value
+              }
+          
+              override fun onDestroy() {
+                  super.onDestroy()
+                  photoFile?.delete()
+              }
+          }
+          __EOF__
+
+      - name: Prepare Android SDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0" > /dev/null 2>&1 || true
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.7
+
+      - name: Build debug APK
+        working-directory: proj
+        run: gradle assembleDebug --no-daemon --stacktrace
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: plate-ocr-apk
+          path: proj/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
